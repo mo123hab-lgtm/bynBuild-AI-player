@@ -1,0 +1,52 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+          cache: true
+      - name: Generate Android project
+        run: |
+          mkdir -p /tmp/bak && cp -r lib pubspec.yaml /tmp/bak/
+          flutter create --platforms=android --org com.gameai --project-name game_ai .
+          cp -r /tmp/bak/lib/. lib/
+          cp /tmp/bak/pubspec.yaml pubspec.yaml
+          rm -rf test
+      - name: Apply Android config
+        run: |
+          D=android/app/src/main/kotlin/com/gameai/game_ai
+          mkdir -p $D android/app/src/main/res/xml android/app/src/main/res/values
+          rm -f $D/MainActivity.kt
+          cp native/*.kt $D/
+          cp native/accessibility_service_config.xml android/app/src/main/res/xml/
+          cp native/gs_strings.xml android/app/src/main/res/values/
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 30/; s/minSdk = flutter.minSdkVersion/minSdk = 30/' android/app/build.gradle*
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          svc = ('<service android:name=".GameAccessibilityService" android:exported="true" '
+                 'android:label="Game AI" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">'
+                 '<intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>'
+                 '<meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config"/>'
+                 '</service>\n    ')
+          s = s.replace('</application>', svc + '</application>', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-ai-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
